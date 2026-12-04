@@ -1,5 +1,10 @@
-"""Run once: python seed.py  -> creates the database/tables and loads the 3 timetables."""
-from db import conn, q
+"""Seed the configured database with the supplied sample timetable."""
+from db import DRIVER, conn, q
+if DRIVER == "sqlite":
+    # SQLite creates and seeds its local preview database automatically on first run.
+    conn().close()
+    print("Local preview database is ready (sample occupancy and timetable included).")
+    raise SystemExit(0)
 from timetable_data import DEPARTMENTS, TIMETABLES
 c = conn(db=False); cur = c.cursor()
 for stmt in open("schema.sql").read().split(";"):

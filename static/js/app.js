@@ -29,6 +29,10 @@ function showView(viewId) {
 function setProfileUI(student) {
   currentStudent = student;
   if (!student) return;
+  const profileSection = $("#profile-section");
+  const previewLabel = $("#preview-header-label");
+  if (profileSection) profileSection.style.display = student.preview ? "none" : "flex";
+  if (previewLabel) previewLabel.hidden = !student.preview;
   const nameEl = $("#profile-name");
   const idEl = $("#profile-id");
   const modalName = $("#modal-student-name");
@@ -129,6 +133,11 @@ async function handleStudentLogin(e) {
       localStorage.setItem("campusspace_student", JSON.stringify(res.student));
       setProfileUI(res.student);
       enterApp();
+      const returnRoom = Number(sessionStorage.getItem("campusspace_return_room"));
+      if (returnRoom) {
+        sessionStorage.removeItem("campusspace_return_room");
+        openRoom(returnRoom);
+      }
     } else {
       showLoginError(res.error || "Login failed. Please check your inputs.");
     }
@@ -178,9 +187,26 @@ async function load() {
   });
 
   try {
-    const d = await api("/api/rooms?" + p);
+    const [d, overview] = await Promise.all([api("/api/rooms?" + p), api("/api/rooms")]);
     const clockEl = $("#clock");
     if (clockEl) clockEl.textContent = d.time;
+
+    const allRooms = overview.rooms || [];
+    const countStatus = status => allRooms.filter(room => room.status === status).length;
+    const stats = {
+      "#stat-total": allRooms.length,
+      "#stat-vacant": countStatus("Vacant"),
+      "#stat-classes": countStatus("Class Ongoing"),
+      "#stat-occupied": countStatus("Occupied")
+    };
+    Object.entries(stats).forEach(([selector, value]) => {
+      const el = $(selector);
+      if (el) el.textContent = value;
+    });
+    const demoNote = $("#demo-note");
+    if (demoNote) demoNote.hidden = !overview.demo;
+    const availabilityLabel = $("#availability-label");
+    if (availabilityLabel) availabilityLabel.textContent = overview.demo ? "Preview availability" : "Live availability";
 
     const gridEl = $("#grid");
     if (gridEl) {
@@ -198,10 +224,33 @@ async function load() {
   }
 }
 
-async function openRoom(id) {
+async function openRoom(id, announcement = "") {
   try {
-    const r = await api("/api/rooms/" + id);
+    const [r, checkin] = await Promise.all([api("/api/rooms/" + id), api("/api/student/check-in")]);
     if (!dlg) return;
+    const canConfirmEmpty = checkin.logged_in && r.status !== "Class Ongoing" &&
+      !(checkin.active && checkin.active.room_id === id);
+    let attendance;
+    if (!checkin.logged_in) {
+      attendance = `<div class="attendance-copy"><strong>Make this room yours</strong><p>Sign in to check in and add yourself to the live headcount.</p></div>
+        <button class="attendance-primary" onclick="studentSignIn(${id})">Sign in to check in</button>`;
+    } else if (checkin.active && checkin.active.room_id === id) {
+      attendance = `<div class="attendance-copy"><strong><span class="attendance-pulse"></span>You’re checked in here</strong><p>Your check-in is included in this room’s headcount.</p></div>
+        <button class="attendance-secondary" onclick="checkOut(${id},${id})">Check out</button>`;
+    } else if (checkin.active) {
+      const activeRoom = checkin.active.room_no;
+      attendance = `<div class="attendance-copy"><strong>Currently checked into CR ${activeRoom}</strong><p>Check out before choosing another room. Your current check-in stays active until then.</p></div>
+        <button class="attendance-secondary" onclick="checkOut(${checkin.active.room_id},${id})">Check out of CR ${activeRoom}</button>`;
+    } else if (r.status === "Class Ongoing") {
+      attendance = `<div class="attendance-copy"><strong>Check-in is paused</strong><p>A scheduled class is in session. You can check in when the room is available.</p></div>
+        <button class="attendance-primary" disabled>Unavailable during class</button>`;
+    } else if (r.count != null && r.count >= r.capacity) {
+      attendance = `<div class="attendance-copy"><strong>Room at capacity</strong><p>There are no seats available for another check-in right now.</p></div>
+        <button class="attendance-primary" disabled>At capacity</button>`;
+    } else {
+      attendance = `<div class="attendance-copy"><strong>Are you using this room?</strong><p>Check in to add one person to the headcount. Remember to check out when you leave.</p></div>
+        <button class="attendance-primary" onclick="checkIn(${id})">Check in here <span aria-hidden="true">→</span></button>`;
+    }
     dlg.innerHTML = `
       <div class="sheet ${cls(r.status)}">
         <button class="x" onclick="document.querySelector('#dlg').close()" aria-label="Close">×</button>
@@ -209,33 +258,62 @@ async function openRoom(id) {
         <span class="badge">${r.status}</span>
         <p>${r.detail}</p>
         <div class="bar"><i style="width:${r.pct || 0}%"></i></div>
-        <small>${r.count != null ? `${r.count} of ${r.capacity} seats (${r.pct}%) – approximate` : `Capacity ${r.capacity}`}</small>
+        <small>${r.count != null ? `${r.count} of ${r.capacity} seats (${r.pct}%) · includes check-ins` : `Capacity ${r.capacity}`}</small>
         <h3>Today's lectures</h3>
         <ul>${r.schedule.map(s => `<li>${s.time} ${s.subject} (${s.dept})${s.faculty ? " – " + s.faculty : ""}</li>`).join("") || "<li>None scheduled</li>"}</ul>
-        <h3>Update this room</h3>
-        <div class="row">
-          <input id="cnt" type="number" min="0" max="${r.capacity}" placeholder="Students present">
-          <button onclick="send(${id},+document.querySelector('#cnt').value)">Save update</button>
-          <button class="ghost" onclick="send(${id},0)">Room is empty</button>
-        </div>
-        <p class="msg" id="msg"></p>
+        <section class="attendance-panel" aria-label="Room check in and check out">
+          <div class="attendance-topline"><span class="attendance-icon">↗</span><span>YOUR VISIT</span></div>
+          ${attendance}
+          <p class="attendance-feedback" id="attendance-feedback" role="status"></p>
+        </section>
         <button class="link" onclick="report(${id})">Report incorrect status</button>
+        ${canConfirmEmpty ? `<section class="confirm-empty-action" aria-label="Update room availability"><div><strong>Room status update</strong><small>Let other students know this room is empty.</small></div><button class="confirm-empty-button" onclick="confirmEmpty(${id})">Confirm room is empty</button></section>` : ""}
       </div>
     `;
-    dlg.showModal();
+    const feedback = $("#attendance-feedback");
+    if (feedback && announcement) feedback.textContent = announcement;
+    if (!dlg.open) dlg.showModal();
   } catch (e) {
     console.error("Failed to open room:", e);
   }
 }
 
-async function send(id, n) {
-  const r = await post(`/api/rooms/${id}/update`, { student_count: n });
-  const msgEl = $("#msg");
-  if (msgEl) msgEl.textContent = r.error || "Update saved. It stays valid for 30 minutes.";
-  if (r.ok) {
-    load();
-    setTimeout(() => openRoom(id), 900);
+function studentSignIn(roomId) {
+  sessionStorage.setItem("campusspace_return_room", String(roomId));
+  showView("login");
+}
+
+async function checkIn(roomId) {
+  const result = await post(`/api/rooms/${roomId}/check-in`, {});
+  if (!result.ok) {
+    const feedback = $("#attendance-feedback");
+    if (feedback) feedback.textContent = result.error || "Could not check in. Please try again.";
+    return;
   }
+  await load();
+  await openRoom(roomId);
+}
+
+async function checkOut(activeRoomId, returnRoomId) {
+  const result = await post(`/api/rooms/${activeRoomId}/check-out`, {});
+  if (!result.ok) {
+    const feedback = $("#attendance-feedback");
+    if (feedback) feedback.textContent = result.error || "Could not check out. Please try again.";
+    return;
+  }
+  await load();
+  await openRoom(returnRoomId);
+}
+
+async function confirmEmpty(roomId) {
+  const result = await post(`/api/rooms/${roomId}/empty`, {});
+  if (!result.ok) {
+    const feedback = $("#attendance-feedback");
+    if (feedback) feedback.textContent = result.error || "Could not update this room. Please try again.";
+    return;
+  }
+  await load();
+  await openRoom(roomId, result.message);
 }
 
 async function report(id) {
@@ -285,6 +363,23 @@ async function report(id) {
       if (errEl) errEl.style.display = "none";
       const nameInput = $("#student-name");
       if (nameInput) nameInput.focus();
+    });
+  }
+
+  const previewBtn = $("#btn-preview");
+  if (previewBtn) {
+    previewBtn.addEventListener("click", async () => {
+      try {
+        const result = await api("/api/rooms");
+        if (result.demo) {
+          setProfileUI({ name: "Campus visitor", identifier: "Sample data", preview: true });
+          enterApp();
+        } else {
+          showView("login");
+        }
+      } catch (e) {
+        showView("login");
+      }
     });
   }
 

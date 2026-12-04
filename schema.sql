@@ -16,8 +16,14 @@ CREATE TABLE IF NOT EXISTS timetable_slots (
 CREATE TABLE IF NOT EXISTS student_updates (
   id INT AUTO_INCREMENT PRIMARY KEY, classroom_id INT NOT NULL,
   student_count INT NOT NULL, created_at DATETIME NOT NULL,
+  verified_empty TINYINT NOT NULL DEFAULT 0,
   FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
   INDEX (classroom_id, created_at));
+CREATE TABLE IF NOT EXISTS active_checkins (
+  student_key VARCHAR(255) PRIMARY KEY, student_identifier VARCHAR(255) NOT NULL, student_name VARCHAR(120) NOT NULL,
+  classroom_id INT NOT NULL, checked_in_at DATETIME NOT NULL,
+  FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+  INDEX (classroom_id));
 CREATE TABLE IF NOT EXISTS reports (
   id INT AUTO_INCREMENT PRIMARY KEY, classroom_id INT NOT NULL,
   shown_status VARCHAR(20), note VARCHAR(200), created_at DATETIME NOT NULL,

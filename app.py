@@ -52,6 +52,8 @@ def student_login():
         return jsonify(error="Student name is required."), 400
     if not identifier:
         return jsonify(error="Roll number or email address is required."), 400
+    if len(name) > 120 or len(identifier) > 255:
+        return jsonify(error="Please use a name under 120 characters and a campus ID under 255 characters."), 400
     if "@" in identifier and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", identifier):
         return jsonify(error="Please enter a valid email address."), 400
     student_data = {"name": name, "identifier": identifier}
@@ -63,6 +65,82 @@ def student_logout():
     session.pop("student", None)
     return jsonify(ok=True)
 
+def _student_key():
+    student = session.get("student") or {}
+    identifier = str(student.get("identifier") or "").strip()
+    return identifier.casefold() if identifier else None
+
+@app.get("/api/student/check-in")
+def student_checkin_state():
+    key = _student_key()
+    if not key:
+        return jsonify(logged_in=False, active=None)
+    active = q("""SELECT a.classroom_id room_id,c.room_no,a.checked_in_at
+                  FROM active_checkins a JOIN classrooms c ON c.id=a.classroom_id WHERE a.student_key=%s""", (key,), one=True)
+    return jsonify(logged_in=True, active=active)
+
+@app.post("/api/rooms/<int:rid>/check-in")
+def room_checkin(rid):
+    key = _student_key()
+    student = session.get("student") or {}
+    if not key:
+        return jsonify(error="Sign in as a student to check in."), 401
+    room = statuses(room_id=rid)
+    if not room:
+        return jsonify(error="Room not found."), 404
+    if room[0]["status"] == "Class Ongoing":
+        return jsonify(error="Check-in is closed while a scheduled class is in session."), 409
+    if room[0]["count"] is not None and room[0]["count"] >= room[0]["capacity"]:
+        return jsonify(error="This room is at capacity and cannot accept another check-in."), 409
+    active = q("""SELECT a.classroom_id,c.room_no FROM active_checkins a JOIN classrooms c ON c.id=a.classroom_id
+                  WHERE a.student_key=%s""", (key,), one=True)
+    if active:
+        return jsonify(error=f"You are checked into CR {active['room_no']}. Check out there before checking into another room."), 409
+    try:
+        q("INSERT INTO active_checkins(student_key,student_identifier,student_name,classroom_id,checked_in_at) VALUES(%s,%s,%s,%s,%s)",
+          (key, str(student.get("identifier", ""))[:255], str(student.get("name", "Student"))[:120], rid, now()), write=True)
+    except Exception:
+        # The primary key protects the one-room rule if two requests arrive together.
+        active = q("""SELECT c.room_no FROM active_checkins a JOIN classrooms c ON c.id=a.classroom_id
+                      WHERE a.student_key=%s""", (key,), one=True)
+        if active:
+            return jsonify(error=f"You are checked into CR {active['room_no']}. Check out there before checking into another room."), 409
+        raise
+    return jsonify(ok=True, message=f"Checked into CR {room[0]['room_no']}.")
+
+@app.post("/api/rooms/<int:rid>/check-out")
+def room_checkout(rid):
+    key = _student_key()
+    if not key:
+        return jsonify(error="Sign in as a student to check out."), 401
+    active = q("SELECT classroom_id FROM active_checkins WHERE student_key=%s", (key,), one=True)
+    if not active:
+        return jsonify(error="You are not currently checked into a room."), 409
+    if active["classroom_id"] != rid:
+        room = q("SELECT room_no FROM classrooms WHERE id=%s", (active["classroom_id"],), one=True)
+        label = room["room_no"] if room else "your active room"
+        return jsonify(error=f"Check out of CR {label} before changing rooms."), 409
+    q("DELETE FROM active_checkins WHERE student_key=%s AND classroom_id=%s", (key, rid), write=True)
+    return jsonify(ok=True, message="Checked out. You can now check into another room.")
+
+@app.post("/api/rooms/<int:rid>/empty")
+def room_confirm_empty(rid):
+    key = _student_key()
+    student = session.get("student") or {}
+    if not key:
+        return jsonify(error="Sign in as a student to update room availability."), 401
+    room = statuses(room_id=rid)
+    if not room:
+        return jsonify(error="Room not found."), 404
+    if room[0]["status"] == "Class Ongoing":
+        return jsonify(error="A room cannot be marked empty while a scheduled class is in session."), 409
+    active = q("SELECT COUNT(*) n FROM active_checkins WHERE classroom_id=%s", (rid,), one=True)["n"]
+    if active:
+        return jsonify(error=f"{active} student check-in(s) are active here. The room cannot be marked empty yet."), 409
+    q("""INSERT INTO student_updates(classroom_id,student_count,created_at,verified_empty)
+         VALUES(%s,0,%s,1)""", (rid, now()), write=True)
+    return jsonify(ok=True, message="Room confirmed empty. This update is now shared with other students.")
+
 @app.get("/api/departments")
 def departments(): return jsonify(q("SELECT code,name FROM departments ORDER BY code"))
 
@@ -73,7 +151,7 @@ def rooms():
     res = [r for r in statuses() if (not text or text in r["room_no"].lower()) and (not dept or dept in r["depts"])
            and (not stat or r["status"] == stat) and r["capacity"] >= cap]
     for r in res: r.pop("schedule")
-    return jsonify(rooms=res, time=now().strftime("%a %H:%M"))
+    return jsonify(rooms=res, time=now().strftime("%a %H:%M"), demo=os.getenv("DB_DRIVER", "sqlite").lower() == "sqlite")
 
 @app.get("/api/rooms/<int:rid>")
 def room(rid):
@@ -203,7 +281,10 @@ def a_upload():
 @admin
 def a_reports():
     rows = q("SELECT r.id,c.room_no,r.shown_status,r.note,r.created_at FROM reports r JOIN classrooms c ON c.id=r.classroom_id WHERE r.resolved=0 ORDER BY r.created_at DESC")
-    for r in rows: r["created_at"] = r["created_at"].strftime("%d %b %H:%M")
+    for r in rows:
+        value = r["created_at"]
+        value = value if hasattr(value, "strftime") else __import__("datetime").datetime.fromisoformat(str(value))
+        r["created_at"] = value.strftime("%d %b %H:%M")
     return jsonify(rows)
 @app.post("/api/admin/reports/<int:rid>/resolve")
 @admin

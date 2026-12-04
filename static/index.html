@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>CampusSpace – Smart Campus Classroom Availability</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <meta name="theme-color" content="#12343b">
+  <meta name="theme-color" content="#0d1520">
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/css/style.css">
@@ -58,8 +58,9 @@
         </div>
 
         <div class="welcome-action">
-          <button id="btn-get-started" class="btn-primary btn-lg">Get Started &rarr;</button>
-          <p class="welcome-sub">Fast student access · No password required</p>
+          <button id="btn-preview" class="btn-primary btn-lg">Explore classrooms &rarr;</button>
+          <button id="btn-get-started" class="ghost welcome-login-button">Student sign in</button>
+          <p class="welcome-sub">Browse sample campus availability now, or sign in to share an update.</p>
         </div>
       </div>
     </main>
@@ -85,13 +86,13 @@
         <form id="student-login-form" novalidate>
           <div class="form-group">
             <label for="student-name">Student Full Name <span class="required">*</span></label>
-            <input id="student-name" type="text" placeholder="e.g. Alex Morgan" autocomplete="name" required>
+            <input id="student-name" type="text" maxlength="120" placeholder="e.g. Alex Morgan" autocomplete="name" required>
             <small class="hint">Full name is mandatory.</small>
           </div>
 
           <div class="form-group">
             <label for="student-id">Roll Number OR Email Address <span class="required">*</span></label>
-            <input id="student-id" type="text" placeholder="e.g. 22CS104 or student@college.edu" autocomplete="username" required>
+            <input id="student-id" type="text" maxlength="255" placeholder="e.g. 22CS104 or student@college.edu" autocomplete="username" required>
             <small class="hint">Enter either your campus roll number or college email address.</small>
           </div>
 
@@ -113,6 +114,7 @@
       </div>
 
       <div class="header-actions">
+        <span id="preview-header-label" class="preview-header-label" hidden>Campus preview</span>
         <!-- Profile Section -->
         <div id="profile-section" class="profile-section">
           <button id="profile-pill-btn" class="profile-pill" aria-label="View Student Profile" title="Click to view student profile">
@@ -130,6 +132,21 @@
     </header>
 
     <main class="app-main">
+      <section class="dashboard-intro">
+        <div>
+          <span class="section-kicker">CAMPUS DIRECTORY</span>
+          <h2>Find your next space</h2>
+          <p>Explore classrooms across campus and check what’s happening right now.</p>
+        </div>
+        <div class="live-status"><span class="live-dot"></span><span id="availability-label">Live availability</span></div>
+      </section>
+      <section class="overview" aria-label="Campus at a glance">
+        <article class="overview-card overview-total"><span class="overview-icon">⌂</span><div><small>Classrooms</small><strong id="stat-total">—</strong><span>across campus</span></div></article>
+        <article class="overview-card overview-free"><span class="overview-icon">↗</span><div><small>Available now</small><strong id="stat-vacant">—</strong><span>recently verified empty</span></div></article>
+        <article class="overview-card overview-class"><span class="overview-icon">▦</span><div><small>Classes in session</small><strong id="stat-classes">—</strong><span>according to timetable</span></div></article>
+        <article class="overview-card overview-busy"><span class="overview-icon">◉</span><div><small>In use</small><strong id="stat-occupied">—</strong><span>updates + check-ins</span></div></article>
+      </section>
+      <p class="demo-note" id="demo-note" hidden>Preview mode · Sample campus timetable and occupancy updates</p>
       <section class="filters">
         <input id="q" type="search" placeholder="Room number, e.g. 37" aria-label="Search room number">
         <select id="dept" aria-label="Department"><option value="">All departments</option></select>
